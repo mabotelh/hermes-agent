@@ -2117,6 +2117,15 @@ def _resolve_codex_credential_and_base() -> tuple[Optional[str], str]:
             # Same route rule as the chat path (row URL, else ``model.base_url``); never empty.
             from hermes_cli.auth_codex import _codex_pool_route_base_url
             return token, _codex_pool_route_base_url(_pool_runtime_base_url(entry))
+        try:
+            from hermes_cli.auth import resolve_codex_runtime_credentials
+            credentials = resolve_codex_runtime_credentials(read_only=True)
+            token = str(credentials.get("api_key") or "").strip()
+            base_url = str(credentials.get("base_url") or "").strip().rstrip("/")
+            if token:
+                return token, override or base_url or _CODEX_AUX_BASE_URL
+        except Exception as exc:
+            logger.debug("Could not resolve busy Codex pool for auxiliary client: %s", exc)
     # No usable pool token: auth.json only (re-selecting could pair another row's key with the default).
     return _read_codex_singleton_token(), override or _CODEX_AUX_BASE_URL
 

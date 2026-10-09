@@ -508,6 +508,34 @@ class TestResolveCodexCredentialToken:
             result = _resolve_codex_credential_and_base()[0]
         assert result == "tok-123"
 
+    def test_busy_pool_selector_uses_runtime_token_and_its_route(self, tmp_path, monkeypatch):
+        hermes_home = tmp_path / "hermes"
+        hermes_home.mkdir(parents=True, exist_ok=True)
+        (hermes_home / "auth.json").write_text(json.dumps({
+            "version": 1,
+            "providers": {},
+            "credential_pool": {
+                "openai-codex": [{
+                    "id": "codex-1",
+                    "label": "Codex",
+                    "auth_type": "oauth",
+                    "priority": 0,
+                    "source": "manual:device_code",
+                    "access_token": "pool-token",
+                    "refresh_token": "refresh-token",
+                    "base_url": "https://codex.example.test/backend-api/codex",
+                    "last_status": "ok",
+                }],
+            },
+        }))
+        monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+
+        with patch("agent.auxiliary_client._select_pool_entry", return_value=(True, None)):
+            token, base_url = _resolve_codex_credential_and_base()
+
+        assert token == "pool-token"
+        assert base_url == "https://codex.example.test/backend-api/codex"
+
     def test_expired_jwt_returns_none(self, tmp_path, monkeypatch):
         """Expired JWT tokens should be skipped so auto chain continues."""
         import base64
