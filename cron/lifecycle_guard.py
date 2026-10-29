@@ -1075,6 +1075,23 @@ def _sanitize_remote_script_text(
     return text, False
 
 
+def _has_python_shebang(text: str) -> bool:
+    """Whether *text* is directly interpreted as Python by its shebang.
+
+    Python source is not POSIX shell source, so its path-shaped string literals must not be walked
+    as shell commands.  The direct lifecycle scan still applies to the complete source text.
+    """
+    first_line = text.partition("\n")[0]
+    if not first_line.startswith("#!"):
+        return False
+    try:
+        tokens = _shlex_tokens(first_line[2:].strip())
+    except ValueError:
+        return False
+    index = _executed_command_index(tokens)
+    return index is not None and bool(_INTERPRETER_IMAGE_RE.fullmatch(_executable_name(tokens[index])))
+
+
 def _read_script_for_scanning(script_path: str) -> tuple[str, Optional[str]]:
     """``(text, refusal)``: read a cron script with the bounded scanner. Non-regular/oversized/live
     SQLite inputs fail closed with a NAMED *refusal* (never a lifecycle-shaped verdict); missing or
@@ -1093,6 +1110,7 @@ def _read_script_for_scanning(script_path: str) -> tuple[str, Optional[str]]:
 def _contains_unsafe_gateway_action(
     command: str, *, cwd: Optional[str], depth: int, visited: set[Path], budget: _LifecycleScanBudget,
     read_remote_script: Optional[_ReadRemoteScriptFn] = None, executed: bool = True,
+    shell_source: bool = True,
 ) -> bool:
     """``executed=False`` means *command* is the content of a file that is only MENTIONED in inert
     (masked) text: it is still scanned for a literal lifecycle command, but "could not scan" (budget,
@@ -1102,13 +1120,15 @@ def _contains_unsafe_gateway_action(
         return _budget_exhausted(budget, "text", depth) if executed else False
     if _direct_lifecycle_scan(command):
         return True
+    if not shell_source:
+        return False
     if depth >= _MAX_REFERENCED_SCRIPT_DEPTH:
         return executed
 
-    def recurse(text: str, cwd: Optional[str], executed: bool) -> bool:
+    def recurse(text: str, cwd: Optional[str], executed: bool, *, shell_source: bool = True) -> bool:
         return _contains_unsafe_gateway_action(
             text, cwd=cwd, depth=depth + 1, visited=visited, budget=budget,
-            read_remote_script=read_remote_script, executed=executed,
+            read_remote_script=read_remote_script, executed=executed, shell_source=shell_source,
         )
 
     # The walks below must see the same masked view `_direct_lifecycle_scan` sees (#110422): a
@@ -1176,7 +1196,12 @@ def _contains_unsafe_gateway_action(
         if not script_text:
             continue
         # Relative references inside a script resolve against that script's directory, not the cwd.
-        if recurse(script_text, _resolve_script_directory(str(resolved)) or cwd, candidate_executed):
+        if recurse(
+            script_text,
+            _resolve_script_directory(str(resolved)) or cwd,
+            candidate_executed,
+            shell_source=not _has_python_shebang(script_text),
+        ):
             return True
     return False
 

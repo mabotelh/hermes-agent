@@ -52,6 +52,34 @@ def test_inert_heredoc_body_script_path_still_read(tmp_path):
     assert guard(command, cwd=str(tmp_path)) is True
 
 
+def test_executed_python_logger_may_reference_oversized_data_file(tmp_path):
+    """Python source is not shell source: a database pathname assigned as data is not an
+    executed referenced script, even when the Python file itself is directly executed."""
+    database = _big_file(tmp_path)
+    logger = tmp_path / "log-food.py"
+    logger.write_text(
+        "#!/usr/bin/env python3\n"
+        "from pathlib import Path\n"
+        f"DATABASE = Path({str(database)!r})\n",
+        encoding="utf-8",
+    )
+
+    command = f"printf '%s\\n' '{{\"item\":\"test\"}}' | {logger}"
+    assert guard(command, cwd=str(tmp_path)) is False
+
+
+def test_executed_python_logger_literal_lifecycle_command_still_blocks(tmp_path):
+    logger = tmp_path / "log-food.py"
+    logger.write_text(
+        "#!/usr/bin/env python3\n"
+        "import os\n"
+        "os.system('hermes gateway restart')\n",
+        encoding="utf-8",
+    )
+
+    assert guard(str(logger), cwd=str(tmp_path)) is True
+
+
 def test_mentioned_data_file_that_cannot_be_scanned_is_not_a_verdict(tmp_path, monkeypatch):
     """A file only MENTIONED in an inert body may exhaust the text budget (one >64 KiB line), pull
     in 64+ remote-read misses (a markdown table of paths) or be a live SQLite database: each is
